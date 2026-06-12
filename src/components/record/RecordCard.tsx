@@ -11,7 +11,12 @@ import type { NoiseRecord } from '@/types';
 import { getNoiseTypeConfig } from '@/constants/noiseTypes';
 import { getLocationConfig } from '@/constants/locations';
 import { getImpactTagById } from '@/constants/impactTags';
-import { formatDisplayDate, getDurationText } from '@/utils/dateUtils';
+import {
+  formatDisplayDate,
+  getDurationText,
+  normalizeRecordTimeSlots,
+  formatTimeSlotsText,
+} from '@/utils/dateUtils';
 import { formatIntensityStars } from '@/utils/formatUtils';
 import { Badge } from '@/components/ui/Badge';
 import { useRecordsStore } from '@/store/useRecordsStore';
@@ -51,11 +56,15 @@ export const RecordCard: React.FC<RecordCardProps> = ({
   const [menuOpen, setMenuOpen] = React.useState(false);
   const menuRef = React.useRef<HTMLDivElement>(null);
 
-  const locationConfig = getLocationConfig(record.location);
-  const sidebarColor = sidebarColorMap[record.noiseType] ?? 'bg-gray-500';
+  // 规范化记录
+  const normalizedRecord = normalizeRecordTimeSlots(record);
+  const isMultiSlot = normalizedRecord.timeSlots.length > 1;
+
+  const locationConfig = getLocationConfig(normalizedRecord.location);
+  const sidebarColor = sidebarColorMap[normalizedRecord.noiseType] ?? 'bg-gray-500';
 
   const LocationIcon = LucideIcon(locationConfig.icon);
-  const impactTags = record.impactTagIds
+  const impactTags = normalizedRecord.impactTagIds
     .map((id) => getImpactTagById(id))
     .filter(Boolean);
 
@@ -70,18 +79,18 @@ export const RecordCard: React.FC<RecordCardProps> = ({
   }, []);
 
   const handleCardClick = () => {
-    navigate(`/log/${record.id}`);
+    navigate(`/log/${normalizedRecord.id}`);
   };
 
   const handleDelete = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (window.confirm('确定要删除这条记录吗？')) {
-      deleteRecord(record.id);
+      deleteRecord(normalizedRecord.id);
     }
     setMenuOpen(false);
   };
 
-  const stars = formatIntensityStars(record.intensity);
+  const stars = formatIntensityStars(normalizedRecord.intensity);
 
   return (
     <div
@@ -106,29 +115,40 @@ export const RecordCard: React.FC<RecordCardProps> = ({
                   compact ? 'text-sm' : 'text-base mb-2',
                 )}
               >
-                {record.title}
+                {normalizedRecord.title}
               </h3>
 
               {!compact && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
                   <span className="inline-flex items-center gap-1">
-                    {formatDisplayDate(record.date)}
+                    {formatDisplayDate(normalizedRecord.date)}
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <Clock className="w-3.5 h-3.5" />
-                    {record.startTime} - {record.endTime}
+                    {isMultiSlot ? (
+                      <span className="inline-flex items-center gap-1">
+                        <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-medium text-[10px]">
+                          {normalizedRecord.timeSlots.length}段
+                        </span>
+                        <span className="truncate max-w-[100px]" title={formatTimeSlotsText(normalizedRecord.timeSlots)}>
+                          {formatTimeSlotsText(normalizedRecord.timeSlots)}
+                        </span>
+                      </span>
+                    ) : (
+                      <>{normalizedRecord.startTime} - {normalizedRecord.endTime}</>
+                    )}
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    {getDurationText(record.durationMinutes)}
+                    {getDurationText(normalizedRecord.durationMinutes)}
                   </span>
                 </div>
               )}
 
               {compact && (
                 <div className="flex items-center gap-2 mt-1 text-xs text-slate-500">
-                  <span>{record.startTime}</span>
+                  <span>{normalizedRecord.startTime}</span>
                   <span>·</span>
-                  <span>{getDurationText(record.durationMinutes)}</span>
+                  <span>{getDurationText(normalizedRecord.durationMinutes)}</span>
                 </div>
               )}
             </div>

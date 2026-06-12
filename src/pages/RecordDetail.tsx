@@ -27,6 +27,9 @@ import {
 import {
   formatDisplayDate,
   getDurationText,
+  normalizeRecordTimeSlots,
+  formatTimeSlotsText,
+  calculateSlotDuration,
 } from '@/utils/dateUtils';
 import {
   formatIntensityStars,
@@ -53,8 +56,13 @@ const RecordDetail: React.FC = () => {
   const openEditForm = useRecordsStore((s) => s.openEditForm);
 
   const record = React.useMemo(() => {
-    return records.find((r) => r.id === id);
+    const r = records.find((rec) => rec.id === id);
+    if (!r) return undefined;
+    // 规范化记录，确保有 timeSlots
+    return normalizeRecordTimeSlots(r);
   }, [records, id]);
+
+  const isMultiSlot = record ? record.timeSlots.length > 1 : false;
 
   const recordEvidence = React.useMemo<Evidence[]>(() => {
     if (!record) return [];
@@ -204,11 +212,54 @@ const RecordDetail: React.FC = () => {
                     <Calendar className="w-4 h-4 text-slate-400" />
                     {displayDateTime}
                   </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Clock className="w-4 h-4 text-slate-400" />
-                    {record.startTime} - {record.endTime}
-                  </span>
+                  {!isMultiSlot && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 text-slate-400" />
+                      {record.startTime} - {record.endTime}
+                    </span>
+                  )}
                 </div>
+
+                {isMultiSlot && (
+                  <div className="mt-4 p-4 rounded-xl bg-slate-50/70 border border-slate-100">
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center gap-2">
+                        <Clock className="w-4 h-4 text-primary" />
+                        <span className="text-sm font-semibold text-slate-700">
+                          多时段记录
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-xs font-medium">
+                          共 {record.timeSlots.length} 段
+                        </span>
+                      </div>
+                      <span className="text-xs text-slate-400">
+                        分布：{formatTimeSlotsText(record.timeSlots)}
+                      </span>
+                    </div>
+                    <div className="space-y-2">
+                      {[...record.timeSlots]
+                        .sort((a, b) => a.startTime.localeCompare(b.startTime))
+                        .map((slot, idx) => (
+                          <div
+                            key={slot.id}
+                            className="flex items-center justify-between p-3 rounded-lg bg-white border border-slate-200"
+                          >
+                            <div className="flex items-center gap-3">
+                              <span className="w-6 h-6 rounded-full bg-primary/10 text-primary text-xs font-bold flex items-center justify-center">
+                                {idx + 1}
+                              </span>
+                              <span className="text-sm font-mono text-slate-700">
+                                {slot.startTime} — {slot.endTime}
+                              </span>
+                            </div>
+                            <span className="text-sm font-medium text-primary">
+                              {getDurationText(calculateSlotDuration(slot))}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-end gap-6 shrink-0">
@@ -244,7 +295,9 @@ const RecordDetail: React.FC = () => {
                     'border border-slate-100',
                   )}
                 >
-                  <p className="text-xs text-slate-400 mb-1">持续时长</p>
+                  <p className="text-xs text-slate-400 mb-1">
+                    {isMultiSlot ? '累计时长' : '持续时长'}
+                  </p>
                   <p className="text-2xl font-bold text-slate-900 tracking-tight">
                     {getDurationText(record.durationMinutes)}
                   </p>

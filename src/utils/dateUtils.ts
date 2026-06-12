@@ -17,7 +17,7 @@ import {
   differenceInMinutes,
 } from 'date-fns';
 import { zhCN } from 'date-fns/locale';
-import type { NoiseRecord } from '@/types';
+import type { NoiseRecord, TimeSlot } from '@/types';
 
 // 常用日期时间格式常量
 const DATE_FORMAT = 'yyyy-MM-dd';
@@ -242,4 +242,136 @@ export const getDatesInRange = (startDate: string, endDate: string): string[] =>
   const end = parse(endDate, DATE_FORMAT, new Date());
   const days = eachDayOfInterval({ start, end });
   return days.map((day) => formatDate(day));
+};
+
+// ==================== 多时间段支持工具函数 ====================
+
+/**
+ * 计算单个时段的时长（分钟）
+ *
+ * @param slot 时间段对象
+ * @returns 分钟数
+ */
+export const calculateSlotDuration = (slot: TimeSlot): number => {
+  return calculateDuration(slot.startTime, slot.endTime);
+};
+
+/**
+ * 计算所有时间段的累加总时长（分钟）
+ *
+ * @param timeSlots 时间段数组
+ * @returns 总分钟数
+ */
+export const calculateTotalDuration = (timeSlots: TimeSlot[]): number => {
+  if (!timeSlots || timeSlots.length === 0) return 0;
+  return timeSlots.reduce((sum, slot) => sum + calculateSlotDuration(slot), 0);
+};
+
+/**
+ * 确保记录有 timeSlots 字段（向后兼容旧数据）
+ * 如果没有 timeSlots，则从旧的 startTime/endTime 创建一个
+ *
+ * @param record 噪音记录（可能是旧格式）
+ * @returns 带有 timeSlots 的完整记录
+ */
+export const normalizeRecordTimeSlots = (record: NoiseRecord): NoiseRecord => {
+  // 已经有 timeSlots 且不为空，直接返回
+  if (record.timeSlots && record.timeSlots.length > 0) {
+    return record;
+  }
+
+  // 从旧字段创建默认的时间段
+  const defaultSlot: TimeSlot = {
+    id: `slot_${record.id || Date.now()}_default`,
+    startTime: record.startTime || '00:00',
+    endTime: record.endTime || '00:00',
+  };
+
+  return {
+    ...record,
+    timeSlots: [defaultSlot],
+  };
+};
+
+/**
+ * 规范化一组记录的时间段（批量处理）
+ *
+ * @param records 记录数组
+ * @returns 规范化后的记录数组
+ */
+export const normalizeRecordsTimeSlots = (records: NoiseRecord[]): NoiseRecord[] => {
+  return records.map((r) => normalizeRecordTimeSlots(r));
+};
+
+/**
+ * 从时间段列表获取最早的开始时间
+ *
+ * @param timeSlots 时间段数组
+ * @returns 最早的开始时间（HH:mm），若无则返回 ''
+ */
+export const getEarliestStartTime = (timeSlots: TimeSlot[]): string => {
+  if (!timeSlots || timeSlots.length === 0) return '';
+  const sorted = [...timeSlots].sort((a, b) => a.startTime.localeCompare(b.startTime));
+  return sorted[0].startTime;
+};
+
+/**
+ * 从时间段列表获取最晚的结束时间
+ *
+ * @param timeSlots 时间段数组
+ * @returns 最晚的结束时间（HH:mm），若无则返回 ''
+ */
+export const getLatestEndTime = (timeSlots: TimeSlot[]): string => {
+  if (!timeSlots || timeSlots.length === 0) return '';
+  const sorted = [...timeSlots].sort((a, b) => b.endTime.localeCompare(a.endTime));
+  return sorted[0].endTime;
+};
+
+/**
+ * 重新计算记录的 startTime/endTime/durationMinutes（基于 timeSlots）
+ *
+ * @param record 包含 timeSlots 的记录
+ * @returns 计算完成后的记录（字段已更新）
+ */
+export const recalcRecordTimes = <T extends { timeSlots: TimeSlot[]; startTime?: string; endTime?: string; durationMinutes?: number }>(record: T): T => {
+  const timeSlots = record.timeSlots || [];
+  return {
+    ...record,
+    startTime: getEarliestStartTime(timeSlots) || record.startTime || '',
+    endTime: getLatestEndTime(timeSlots) || record.endTime || '',
+    durationMinutes: calculateTotalDuration(timeSlots),
+  };
+};
+
+/**
+ * 将时间段数组格式化为显示字符串
+ * 例："08:00-09:00, 10:30-11:30"
+ *
+ * @param timeSlots 时间段数组
+ * @returns 格式化字符串
+ */
+export const formatTimeSlotsText = (timeSlots: TimeSlot[]): string => {
+  if (!timeSlots || timeSlots.length === 0) return '';
+  const sorted = [...timeSlots].sort((a, b) => a.startTime.localeCompare(b.startTime));
+  return sorted.map((s) => `${s.startTime}-${s.endTime}`).join(', ');
+};
+
+/**
+ * 验证单个时间段是否合法
+ *
+ * @param slot 时间段
+ * @returns { valid: boolean; error?: string }
+ */
+export const validateTimeSlot = (slot: TimeSlot): { valid: boolean; error?: string } => {
+  if (!slot.startTime) {
+    return { valid: false, error: '请选择开始时间' };
+  }
+  if (!slot.endTime) {
+    return { valid: false, error: '请选择结束时间' };
+  }
+  const dur = calculateSlotDuration(slot);
+  if (dur <= 0) {
+    return { valid: false, error: '结束时间必须晚于开始时间' };
+  }
+  return { valid: true };
 };

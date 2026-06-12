@@ -50,14 +50,22 @@ export interface Evidence {
   createdAt: string;           // 创建时间（ISO格式）
 }
 
+// 时间段：单个不连续的起止时间段
+export interface TimeSlot {
+  id: string;                   // 时段唯一标识
+  startTime: string;            // 开始时间（HH:mm格式）
+  endTime: string;              // 结束时间（HH:mm格式）
+}
+
 // 噪音记录：用户创建的单条噪音记录
 export interface NoiseRecord {
   id: string;                   // 记录唯一标识
   title: string;                // 记录标题
   date: string;                 // 发生日期（YYYY-MM-DD格式）
-  startTime: string;            // 开始时间（HH:mm格式）
-  endTime: string;              // 结束时间（HH:mm格式）
-  durationMinutes: number;      // 持续时长（分钟）
+  startTime: string;            // 开始时间（HH:mm格式，向后兼容：第一个时段的开始）
+  endTime: string;              // 结束时间（HH:mm格式，向后兼容：最后一个时段的结束）
+  durationMinutes: number;      // 持续时长（分钟，所有时段累加）
+  timeSlots: TimeSlot[];        // 不连续的时间段列表
   noiseType: NoiseType;         // 噪音类型
   intensity: 1 | 2 | 3 | 4 | 5; // 噪音强度（1-5级）
   description: string;          // 详细描述

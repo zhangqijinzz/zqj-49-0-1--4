@@ -17,7 +17,11 @@ import {
   formatLocation,
   truncateText,
 } from '@/utils/formatUtils';
-import { getDurationText } from '@/utils/dateUtils';
+import {
+  getDurationText,
+  formatTimeSlotsText,
+  normalizeRecordTimeSlots,
+} from '@/utils/dateUtils';
 
 export interface RecordTimelineItemProps {
   record: NoiseRecord;
@@ -31,15 +35,19 @@ export const RecordTimelineItem: React.FC<RecordTimelineItemProps> = ({
   className,
 }) => {
   const navigate = useNavigate();
-  const noiseConfig = getNoiseTypeConfig(record.noiseType);
+  // 规范化记录，确保有 timeSlots
+  const normalizedRecord = normalizeRecordTimeSlots(record);
+  const noiseConfig = getNoiseTypeConfig(normalizedRecord.noiseType);
 
-  const impactTags = record.impactTagIds
+  const impactTags = normalizedRecord.impactTagIds
     .map((id) => getImpactTagById(id))
     .filter(Boolean)
     .slice(0, 3);
 
+  const isMultiSlot = normalizedRecord.timeSlots.length > 1;
+
   const handleClick = () => {
-    navigate(`/log/${record.id}`);
+    navigate(`/log/${normalizedRecord.id}`);
   };
 
   return (
@@ -73,18 +81,31 @@ export const RecordTimelineItem: React.FC<RecordTimelineItemProps> = ({
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <h4 className="font-semibold text-slate-900 text-sm truncate group-hover:text-primary transition-colors">
-                {record.title}
+                {normalizedRecord.title}
               </h4>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1">
                 <span className="inline-flex items-center gap-1 text-xs text-slate-500">
                   <Clock className="w-3 h-3" />
-                  {record.startTime} - {record.endTime}
+                  {isMultiSlot ? (
+                    <span className="inline-flex items-center gap-1">
+                      <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-medium">
+                        {normalizedRecord.timeSlots.length} 段
+                      </span>
+                      <span className="truncate max-w-[120px]" title={formatTimeSlotsText(normalizedRecord.timeSlots)}>
+                        {formatTimeSlotsText(normalizedRecord.timeSlots)}
+                      </span>
+                    </span>
+                  ) : (
+                    <>
+                      {normalizedRecord.startTime} - {normalizedRecord.endTime}
+                    </>
+                  )}
                   <span className="text-slate-400 mx-1">·</span>
-                  {getDurationText(record.durationMinutes)}
+                  {getDurationText(normalizedRecord.durationMinutes)}
                 </span>
                 <span className="inline-flex items-center gap-1 text-xs text-slate-500">
                   <MapPin className="w-3 h-3" />
-                  {formatLocation(record.location)}
+                  {formatLocation(normalizedRecord.location)}
                 </span>
               </div>
             </div>
@@ -94,22 +115,22 @@ export const RecordTimelineItem: React.FC<RecordTimelineItemProps> = ({
                   'inline-flex items-center gap-0.5 text-amber-500',
                   'text-xs font-medium',
                 )}
-                title={`强度 ${record.intensity} / 5`}
+                title={`强度 ${normalizedRecord.intensity} / 5`}
               >
                 <Star className="w-3 h-3 fill-current" />
-                <span>{record.intensity}</span>
+                <span>{normalizedRecord.intensity}</span>
               </div>
               <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-primary group-hover:translate-x-0.5 transition-all shrink-0" />
             </div>
           </div>
 
-          {record.description && (
+          {normalizedRecord.description && (
             <p className="mt-2 text-xs text-slate-500 line-clamp-2 leading-relaxed">
-              {truncateText(record.description, 80)}
+              {truncateText(normalizedRecord.description, 80)}
             </p>
           )}
 
-          {(impactTags.length > 0 || record.evidenceIds.length > 0) && (
+          {(impactTags.length > 0 || normalizedRecord.evidenceIds.length > 0) && (
             <div className="flex flex-wrap items-center gap-1.5 mt-3">
               <span
                 className={cn(
@@ -117,7 +138,7 @@ export const RecordTimelineItem: React.FC<RecordTimelineItemProps> = ({
                   noiseConfig.color,
                 )}
               >
-                {formatNoiseType(record.noiseType)}
+                {formatNoiseType(normalizedRecord.noiseType)}
               </span>
               {impactTags.map((tag) =>
                 tag ? (
@@ -132,9 +153,9 @@ export const RecordTimelineItem: React.FC<RecordTimelineItemProps> = ({
                   </span>
                 ) : null,
               )}
-              {record.evidenceIds.length > 0 && (
+              {normalizedRecord.evidenceIds.length > 0 && (
                 <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
-                  {record.evidenceIds.length} 份证据
+                  {normalizedRecord.evidenceIds.length} 份证据
                 </span>
               )}
             </div>

@@ -35,13 +35,43 @@ import { useRecordsStore } from '@/store/useRecordsStore';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
-import type { NoiseRecord, NoiseType, DailyStats, TagStats, TimeRangeStats } from '@/types';
+import type { NoiseRecord, NoiseType, DailyStats, TagStats, TimeRangeStats, TimeSlot } from '@/types';
 import { noiseTypes } from '@/constants/noiseTypes';
 import { impactTags } from '@/constants/impactTags';
 import { locations } from '@/constants/locations';
 import { cn } from '@/lib/utils';
-import { getDurationText } from '@/utils/dateUtils';
+import {
+  getDurationText,
+  normalizeRecordsTimeSlots,
+  normalizeRecordTimeSlots,
+  formatTimeSlotsText,
+  calculateSlotDuration,
+  isNightTime,
+} from '@/utils/dateUtils';
 import { formatIntensity } from '@/utils/formatUtils';
+
+/** 检查记录是否有任一时间段在夜间 */
+const hasNightSlot = (r: ReturnType<typeof normalizeRecordTimeSlots>): boolean => {
+  return r.timeSlots.some((slot) => isNightTime(slot.startTime));
+};
+
+/** 计算任一时段属于哪个时间段分类（上午/下午/傍晚/夜间），返回第一个命中时段的分类 */
+const getPrimaryTimeRange = (r: ReturnType<typeof normalizeRecordTimeSlots>): keyof TimeRangeStats => {
+  // 按优先级：只要任一时段命中对应分类即算（夜间优先）
+  for (const slot of r.timeSlots) {
+    const [h] = slot.startTime.split(':').map(Number);
+    if (h >= 22 || h < 6) return 'night';
+  }
+  for (const slot of r.timeSlots) {
+    const [h] = slot.startTime.split(':').map(Number);
+    if (h >= 18 && h < 22) return 'evening';
+  }
+  for (const slot of r.timeSlots) {
+    const [h] = slot.startTime.split(':').map(Number);
+    if (h >= 12 && h < 18) return 'afternoon';
+  }
+  return 'morning';
+};
 
 type RangeType = 'day' | 'week' | 'month' | 'custom';
 
@@ -66,7 +96,9 @@ interface ReportData {
  * 含统计分析、详细记录列表、可打印预览、一键导出HTML
  */
 const ExportReport: React.FC = () => {
-  const { records } = useRecordsStore();
+  const rawRecords = useRecordsStore((s) => s.records);
+  // 规范化，确保所有记录有 timeSlots
+  const records = normalizeRecordsTimeSlots(rawRecords);
 
   const [rangeType, setRangeType] = React.useState<RangeType>('week');
   const [customStart, setCustomStart] = React.useState<string>(
@@ -186,7 +218,7 @@ const ExportReport: React.FC = () => {
       })
     );
 
-    // 时间段分布
+    // 时间段分布（基于多时段）
     const timeRangeStats: TimeRangeStats = {
       morning: 0,
       afternoon: 0,
@@ -195,14 +227,9 @@ const ExportReport: React.FC = () => {
     };
     let nightCount = 0;
     filtered.forEach((r) => {
-      const [h] = r.startTime.split(':').map(Number);
-      if (h >= 6 && h < 12) timeRangeStats.morning++;
-      else if (h >= 12 && h < 18) timeRangeStats.afternoon++;
-      else if (h >= 18 && h < 22) timeRangeStats.evening++;
-      else {
-        timeRangeStats.night++;
-        nightCount++;
-      }
+      const range = getPrimaryTimeRange(r);
+      timeRangeStats[range]++;
+      if (hasNightSlot(r)) nightCount++;
     });
 
     const totalMinutes = filtered.reduce((s, r) => s + r.durationMinutes, 0);
@@ -423,34 +450,43 @@ const ExportReport: React.FC = () => {
       </table>`
       : '<p style="color:#94a3b8">暂无记录</p>';
 
-    // 详细记录列表
+    // 详细记录列表（支持多时段）
     const recordsHTML = reportData.records.length
       ? reportData.records
           .map((r, idx) => {
-            const typeInfo = noiseTypes.find((t) => t.key === r.noiseType);
-            const locInfo = locations.find((l) => l.key === r.location);
-            const tags = r.impactTagIds
+            const norm = normalizeRecordTimeSlots(r);
+            const typeInfo = noiseTypes.find((t) => t.key === norm.noiseType);
+            const locInfo = locations.find((l) => l.key === norm.location);
+            const tags = norm.impactTagIds
               .map((tid) => impactTags.find((t) => t.id === tid))
               .filter(Boolean);
-            const isNight = (() => {
-              const [h] = r.startTime.split(':').map(Number);
-              return h >= 22 || h < 6;
-            })();
+            const isNight = hasNightSlot(norm);
+            const isMulti = norm.timeSlots.length > 1;
+            const timeSlotsHTML = isMulti
+              ? `<div style="margin-top:6px;padding:6px 10px;background:#f0f9ff;border-radius:4px;border:1px solid #bae6fd;font-size:12px;color:#0369a1">
+                  <strong>多时段（${norm.timeSlots.length}段）：</strong>${formatTimeSlotsText(norm.timeSlots)}
+                </div>`
+              : '';
+            const timeRangeText = isMulti
+              ? `${formatTimeSlotsText(norm.timeSlots)} (${getDurationText(norm.durationMinutes)})`
+              : `${norm.startTime} - ${norm.endTime} (${getDurationText(norm.durationMinutes)})`;
             return `
       <div class="record-card">
         <div style="display:flex;justify-content:space-between;align-items:start">
           <div>
-            <span class="record-title">#${idx + 1} ${r.title}</span>
+            <span class="record-title">#${idx + 1} ${norm.title}</span>
             ${isNight ? '<span style="background:#fff7ed;color:#c2410c" class="tag">🌙 夜间</span>' : ''}
+            ${isMulti ? `<span style="background:#eff6ff;color:#1d4ed8" class="tag">📊 多时段 ×${norm.timeSlots.length}</span>` : ''}
           </div>
-          <span class="stars">${'★'.repeat(r.intensity)}${'☆'.repeat(5 - r.intensity)}</span>
+          <span class="stars">${'★'.repeat(norm.intensity)}${'☆'.repeat(5 - norm.intensity)}</span>
         </div>
         <div class="record-meta">
-          📅 ${format(parseISO(r.date), 'yyyy年MM月dd日 EEEE', { locale: zhCN })} &nbsp;|&nbsp;
-          ⏰ ${r.startTime} - ${r.endTime} (${getDurationText(r.durationMinutes)}) &nbsp;|&nbsp;
-          🔊 ${typeInfo?.name || r.noiseType} &nbsp;|&nbsp;
-          📍 ${locInfo?.name || r.location}
+          📅 ${format(parseISO(norm.date), 'yyyy年MM月dd日 EEEE', { locale: zhCN })} &nbsp;|&nbsp;
+          ⏰ ${timeRangeText} &nbsp;|&nbsp;
+          🔊 ${typeInfo?.name || norm.noiseType} &nbsp;|&nbsp;
+          📍 ${locInfo?.name || norm.location}
         </div>
+        ${timeSlotsHTML}
         ${
           tags.length
             ? `<div style="margin-top:6px">${tags
@@ -458,7 +494,7 @@ const ExportReport: React.FC = () => {
                 .join('')}</div>`
             : ''
         }
-        ${r.description ? `<div class="record-desc">📝 ${r.description}</div>` : ''}
+        ${norm.description ? `<div class="record-desc">📝 ${norm.description}</div>` : ''}
       </div>
     `;
           })
@@ -802,18 +838,18 @@ ${styles}
         ) : (
           <div className="space-y-3">
             {reportData.records.map((r, idx) => {
-              const typeInfo = noiseTypes.find((t) => t.key === r.noiseType);
-              const locInfo = locations.find((l) => l.key === r.location);
-              const isNight = (() => {
-                const [h] = r.startTime.split(':').map(Number);
-                return h >= 22 || h < 6;
-              })();
-              const tags = r.impactTagIds
+              const norm = normalizeRecordTimeSlots(r);
+              const typeInfo = noiseTypes.find((t) => t.key === norm.noiseType);
+              const locInfo = locations.find((l) => l.key === norm.location);
+              const isNight = hasNightSlot(norm);
+              const isMulti = norm.timeSlots.length > 1;
+              const tags = norm.impactTagIds
                 .map((tid) => impactTags.find((t) => t.id === tid))
                 .filter(Boolean);
+              const sortedSlots = [...norm.timeSlots].sort((a, b) => a.startTime.localeCompare(b.startTime));
               return (
                 <div
-                  key={r.id}
+                  key={norm.id}
                   className="rounded-lg border border-slate-200 p-4 hover:border-primary/30 transition-colors"
                   style={{
                     borderLeft: `4px solid ${typeInfo?.color || '#94a3b8'}`,
@@ -822,29 +858,58 @@ ${styles}
                   <div className="flex items-start justify-between gap-3 mb-2">
                     <div>
                       <span className="text-xs text-slate-400 mr-2">#{idx + 1}</span>
-                      <span className="font-semibold text-slate-800">{r.title}</span>
+                      <span className="font-semibold text-slate-800">{norm.title}</span>
                       {isNight && (
                         <Badge variant="warning" className="ml-2" size="sm">
                           <Moon className="w-3 h-3 mr-1" />
                           夜间
                         </Badge>
                       )}
+                      {isMulti && (
+                        <Badge variant="primary" className="ml-2" size="sm">
+                          📊 {norm.timeSlots.length} 时段
+                        </Badge>
+                      )}
                     </div>
                     <div className="text-amber-500 text-sm shrink-0 whitespace-nowrap">
-                      {'★'.repeat(r.intensity)}
-                      {'☆'.repeat(5 - r.intensity)}
+                      {'★'.repeat(norm.intensity)}
+                      {'☆'.repeat(5 - norm.intensity)}
                       <span className="text-xs text-slate-400 ml-1">
-                        {formatIntensity(r.intensity)}
+                        {formatIntensity(norm.intensity)}
                       </span>
                     </div>
                   </div>
                   <div className="text-xs text-slate-500 flex flex-wrap gap-x-4 gap-y-1">
-                    <span>📅 {format(parseISO(r.date), 'yyyy.MM.dd EEEE', { locale: zhCN })}</span>
-                    <span>⏰ {r.startTime} - {r.endTime}</span>
-                    <span>⏱ {getDurationText(r.durationMinutes)}</span>
+                    <span>📅 {format(parseISO(norm.date), 'yyyy.MM.dd EEEE', { locale: zhCN })}</span>
+                    {!isMulti && (
+                      <span>⏰ {norm.startTime} - {norm.endTime}</span>
+                    )}
+                    <span>⏱ 累计 {getDurationText(norm.durationMinutes)}</span>
                     <span>🔊 {typeInfo?.name}</span>
                     <span>📍 {locInfo?.name}</span>
                   </div>
+                  {isMulti && (
+                    <div className="mt-2.5 p-2.5 rounded-lg bg-gradient-to-r from-primary/5 via-accent/5 to-primary/5 border border-slate-200">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {sortedSlots.map((slot, sIdx) => (
+                          <div
+                            key={slot.id}
+                            className="flex items-center justify-between px-2.5 py-1.5 rounded-md bg-white border border-slate-200"
+                          >
+                            <span className="text-xs text-slate-500 flex items-center gap-1.5">
+                              <span className="w-4 h-4 rounded-full bg-primary/10 text-primary text-[10px] font-bold flex items-center justify-center">
+                                {sIdx + 1}
+                              </span>
+                              <span className="font-mono">{slot.startTime} — {slot.endTime}</span>
+                            </span>
+                            <span className="text-[11px] font-medium text-primary">
+                              {getDurationText(calculateSlotDuration(slot))}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {tags.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 mt-2">
                       {tags.map((t) => (
@@ -861,9 +926,9 @@ ${styles}
                       ))}
                     </div>
                   )}
-                  {r.description && (
+                  {norm.description && (
                     <p className="text-sm text-slate-600 mt-2 pt-2 border-t border-slate-100 leading-relaxed">
-                      📝 {r.description}
+                      📝 {norm.description}
                     </p>
                   )}
                 </div>

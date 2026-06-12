@@ -21,6 +21,7 @@ import {
   isNightTime,
   getDurationText,
   formatDisplayDate,
+  normalizeRecordsTimeSlots,
 } from '@/utils/dateUtils';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -35,8 +36,16 @@ import { cn } from '@/lib/utils';
  * Dashboard 首页仪表盘页面
  * 展示统计概览、趋势图表和最近记录
  */
+/** 检查一个记录是否有任一时间段落入夜间（任一时段的startTime或endTime在夜间，或跨夜） */
+const recordHasNightPeriod = (record: ReturnType<typeof normalizeRecordsTimeSlots>[number]): boolean => {
+  // 检查任一时段的 startTime 是否在夜间
+  return record.timeSlots.some((slot) => isNightTime(slot.startTime));
+};
+
 const Dashboard: React.FC = () => {
-  const records = useRecordsStore((s) => s.records);
+  const rawRecords = useRecordsStore((s) => s.records);
+  // 规范化所有记录（确保有 timeSlots）
+  const records = normalizeRecordsTimeSlots(rawRecords);
   const openNewForm = useRecordsStore((s) => s.openNewForm);
 
   const today = new Date();
@@ -105,9 +114,7 @@ const Dashboard: React.FC = () => {
     }
   });
 
-  const nightEventCount = weekRecords.filter((r) =>
-    isNightTime(r.startTime),
-  ).length;
+  const nightEventCount = weekRecords.filter(recordHasNightPeriod).length;
 
   const dailyStats: DailyStats[] = React.useMemo(() => {
     const { start, end } = getLast7Days();

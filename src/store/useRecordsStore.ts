@@ -4,8 +4,16 @@
  */
 
 import { create } from 'zustand';
-import type { NoiseRecord, Evidence, NoiseType, ImpactCategory } from '@/types';
-import { generateId } from '@/utils/idUtils';
+import type { NoiseRecord, Evidence, NoiseType, ImpactCategory, TimeSlot } from '@/types';
+import { generateId, generateTimeBasedId } from '@/utils/idUtils';
+import {
+  normalizeRecordTimeSlots,
+  normalizeRecordsTimeSlots,
+  recalcRecordTimes,
+  getEarliestStartTime,
+  getLatestEndTime,
+  calculateTotalDuration,
+} from '@/utils/dateUtils';
 
 // ==================== 类型定义 ====================
 
@@ -111,6 +119,10 @@ const generateMockRecords = (): NoiseRecord[] => {
       startTime: '23:15',
       endTime: '23:58',
       durationMinutes: 43,
+      timeSlots: [
+        { id: 'slot_001_1', startTime: '23:15', endTime: '23:40' },
+        { id: 'slot_001_2', startTime: '23:50', endTime: '23:58' },
+      ],
       noiseType: 'footsteps',
       intensity: 4,
       description: '昨晚11点多，楼上住户来回走动，脚步声清晰可闻，持续了将近一个小时，中间还有重物落地的声音，严重影响休息。',
@@ -127,6 +139,11 @@ const generateMockRecords = (): NoiseRecord[] => {
       startTime: '09:00',
       endTime: '12:30',
       durationMinutes: 210,
+      timeSlots: [
+        { id: 'slot_002_1', startTime: '09:00', endTime: '10:30' },
+        { id: 'slot_002_2', startTime: '10:45', endTime: '12:00' },
+        { id: 'slot_002_3', startTime: '12:15', endTime: '12:30' },
+      ],
       noiseType: 'decoration',
       intensity: 5,
       description: '隔壁邻居开始装修，电钻声、敲击声不断，持续一整个上午，完全无法在家办公，头痛欲裂。',
@@ -143,6 +160,10 @@ const generateMockRecords = (): NoiseRecord[] => {
       startTime: '20:30',
       endTime: '23:45',
       durationMinutes: 195,
+      timeSlots: [
+        { id: 'slot_003_1', startTime: '20:30', endTime: '21:45' },
+        { id: 'slot_003_2', startTime: '22:10', endTime: '23:45' },
+      ],
       noiseType: 'music',
       intensity: 4,
       description: '楼下住户开派对，音乐声很大，低音炮震得地板都在抖，一直持续到将近午夜。已向物业投诉。',
@@ -159,6 +180,10 @@ const generateMockRecords = (): NoiseRecord[] => {
       startTime: '07:20',
       endTime: '08:05',
       durationMinutes: 45,
+      timeSlots: [
+        { id: 'slot_004_1', startTime: '07:20', endTime: '07:50' },
+        { id: 'slot_004_2', startTime: '07:55', endTime: '08:05' },
+      ],
       noiseType: 'animals',
       intensity: 3,
       description: '早晨准备出门上班时，听到走廊里有狗一直在叫，主人不在家，大概持续了半个多小时才安静下来。',
@@ -175,6 +200,10 @@ const generateMockRecords = (): NoiseRecord[] => {
       startTime: '14:10',
       endTime: '15:00',
       durationMinutes: 50,
+      timeSlots: [
+        { id: 'slot_005_1', startTime: '14:10', endTime: '14:35' },
+        { id: 'slot_005_2', startTime: '14:45', endTime: '15:00' },
+      ],
       noiseType: 'plumbing',
       intensity: 3,
       description: '卫生间管道传出规律性敲击声，疑似水管共振或漏水问题，已联系维修师傅上门检查。',
@@ -286,8 +315,30 @@ export const useRecordsStore = create<RecordsState>((set, get) => ({
 
   addRecord: (recordData) => {
     const now = new Date().toISOString();
+    // 确保 timeSlots 存在：如果没有传入，从 startTime/endTime 构造
+    let timeSlots: TimeSlot[] = recordData.timeSlots || [];
+    if (timeSlots.length === 0) {
+      timeSlots = [
+        {
+          id: generateTimeBasedId('slot'),
+          startTime: recordData.startTime || '00:00',
+          endTime: recordData.endTime || '00:00',
+        },
+      ];
+    }
+    // 根据 timeSlots 重新计算统一字段
+    const calcData = recalcRecordTimes({
+      timeSlots,
+      startTime: '',
+      endTime: '',
+      durationMinutes: 0,
+    });
     const newRecord: NoiseRecord = {
       ...recordData,
+      timeSlots,
+      startTime: calcData.startTime,
+      endTime: calcData.endTime,
+      durationMinutes: calcData.durationMinutes,
       id: generateId(),
       createdAt: now,
       updatedAt: now,
@@ -298,11 +349,27 @@ export const useRecordsStore = create<RecordsState>((set, get) => ({
   },
 
   updateRecord: (id, partial) => {
-    const newRecords = get().records.map((record) =>
-      record.id === id
-        ? { ...record, ...partial, updatedAt: new Date().toISOString() }
-        : record
-    );
+    const newRecords = get().records.map((record) => {
+      if (record.id !== id) return record;
+      // 合并更新
+      let merged: NoiseRecord = { ...record, ...partial, updatedAt: new Date().toISOString() };
+      // 如果传入了 timeSlots，重新计算统一字段
+      if (partial.timeSlots) {
+        const calcData = recalcRecordTimes({
+          timeSlots: partial.timeSlots,
+          startTime: '',
+          endTime: '',
+          durationMinutes: 0,
+        });
+        merged = {
+          ...merged,
+          startTime: calcData.startTime,
+          endTime: calcData.endTime,
+          durationMinutes: calcData.durationMinutes,
+        };
+      }
+      return merged;
+    });
     set({ records: newRecords });
     persistRecords(newRecords);
   },
@@ -426,7 +493,16 @@ export const useRecordsStore = create<RecordsState>((set, get) => ({
 
     // 仅当存储中有数据时才覆盖（避免覆盖首次加载的 mock 数据）
     if (storedRecords && storedRecords.length > 0) {
-      set({ records: storedRecords });
+      // 向后兼容：规范化旧数据（自动从 startTime/endTime 创建 timeSlots）
+      const normalizedRecords = normalizeRecordsTimeSlots(storedRecords);
+      // 检查是否需要重新持久化（存在旧格式记录时才需要）
+      const needsRePersist = storedRecords.some(
+        (r) => !r.timeSlots || r.timeSlots.length === 0
+      );
+      set({ records: normalizedRecords });
+      if (needsRePersist) {
+        persistRecords(normalizedRecords);
+      }
     } else {
       // 如果存储为空，使用 mock 数据并持久化
       persistRecords(get().records);
